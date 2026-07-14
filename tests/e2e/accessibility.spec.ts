@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 test.describe("operator accessibility", () => {
   test("has no critical or serious automated accessibility violations", async ({ page }) => {
     await page.goto("/");
+    await expect(page.getByText("Demo context ready", { exact: true })).toHaveText("Demo context ready");
     const results = await new AxeBuilder({ page }).analyze();
     const critical = results.violations.filter(({ impact }) => impact === "critical");
     const serious = results.violations.filter(({ impact }) => impact === "serious");
@@ -14,6 +15,7 @@ test.describe("operator accessibility", () => {
 
   test("exposes native, named controls for mode and operator decisions", async ({ page }) => {
     await page.goto("/");
+    await expect(page.getByText("Demo context ready", { exact: true })).toHaveText("Demo context ready");
 
     const safeMode = page.getByRole("button", { name: "Safe Mode" });
     await expect(safeMode).toHaveAttribute("aria-pressed", /^(true|false)$/);
@@ -25,6 +27,7 @@ test.describe("operator accessibility", () => {
   test("supports keyboard tabs, mode switching, compact review, and cancellation", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.getByText("Demo context ready", { exact: true })).toHaveText("Demo context ready");
 
     const incoming = page.getByRole("tab", { name: /Incoming/ });
     const untriaged = page.getByRole("tab", { name: /Untriaged/ });

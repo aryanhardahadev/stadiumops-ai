@@ -211,6 +211,31 @@ describe("FallbackIntelligence semantic reference validation", () => {
     expect(safe.correlate).toHaveBeenCalledOnce();
   });
 
+  it("falls back when a link proposal omits its candidate incident", async () => {
+    const safe = adapter("safe");
+    const live = adapter("live", {
+      correlate: vi.fn(async () => ({
+        ...safeCorrelation,
+        candidateIncidentId: null,
+      })),
+    });
+
+    const result = await new FallbackIntelligence(safe, live).correlate(
+      report,
+      normalized,
+      [candidateIncident],
+      "live",
+    );
+
+    expect(result.value).toEqual(safeCorrelation);
+    expect(result.mode).toMatchObject({
+      executedMode: "safe",
+      fallbackReason: "invalid_output",
+      schemaValid: true,
+    });
+    expect(safe.correlate).toHaveBeenCalledOnce();
+  });
+
   it("rejects evidence factors that cite reports outside the supplied evidence set", async () => {
     const safe = adapter("safe");
     const invalidEvidence: CorrelationOutput = {
@@ -364,5 +389,20 @@ describe("SafeModeAdapter bounded outputs", () => {
     );
 
     expect(result.hindi).toMatch(/[\u0900-\u097f]/u);
+  });
+
+  it.each([
+    "Gate B is not improving.",
+    "Gate B isn't clearing.",
+    "Gate B is no longer moving normally.",
+    "Gate B is not currently under control.",
+  ])("does not treat negated improvement as resolution evidence: %s", async (message) => {
+    const result = await new SafeModeAdapter().normalize({
+      ...report,
+      id: randomUUID(),
+      message,
+    });
+
+    expect(result.signals).not.toContain("conditions_improving");
   });
 });

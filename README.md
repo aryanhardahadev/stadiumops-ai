@@ -1,5 +1,7 @@
 # StadiumOps AI
 
+[![CI](https://github.com/aryanhardahadev/stadiumops-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/aryanhardahadev/stadiumops-ai/actions/workflows/ci.yml)
+
 **StadiumOps AI turns matchday signals into coordinated human action.**
 
 This Codex Build Week project is a local-first command center for a fictional 2026 international football semifinal. It correlates reports from fans, volunteers, security, and venue staff into evidence-backed incidents while preserving human approval for consequential actions.

@@ -23,7 +23,7 @@ import {
   UsersRound,
   X,
 } from "lucide-react";
-import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { StadiumSchematic } from "./stadium-schematic";
 import {
     controlRoomFixture,
@@ -112,6 +112,7 @@ export function ControlRoom({
   const [actionPending, setActionPending] = useState(false);
   const [actionError, setActionError] = useState("");
   const reviewTriggerRef = useRef<HTMLElement | null>(null);
+  const confirmationReturnKindRef = useRef<ConfirmationKind>(null);
 
   useEffect(() => {
     const openSimulator = (event: globalThis.KeyboardEvent) => {
@@ -132,6 +133,13 @@ export function ControlRoom({
     return () => media.removeEventListener("change", update);
   }, []);
 
+  useEffect(() => {
+    const returnKind = confirmationReturnKindRef.current;
+    if (confirmation !== null || returnKind === null) return;
+    document.querySelector<HTMLButtonElement>(`[data-confirmation-trigger="${returnKind}"]`)?.focus();
+    confirmationReturnKindRef.current = null;
+  }, [confirmation]);
+
   const selectedReport = useMemo(
     () => reports.find((report) => report.id === selectedReportId) ?? reports[0],
     [reports, selectedReportId],
@@ -144,6 +152,10 @@ export function ControlRoom({
   );
 
   const pendingCount = reports.filter((report) => report.state === "proposal_ready" || report.state === "needs_review").length;
+
+  const presentTimelineEvidence = (ids: string[]) => Array.from(new Set(ids.map((id) =>
+    reports.find((report) => report.id === id)?.shortId ?? id,
+  )));
 
   const selectReport = (report: ReportViewModel) => {
     setSelectedReportId(report.id);
@@ -167,6 +179,15 @@ export function ControlRoom({
     setAnnouncement(mode === "safe"
       ? "Safe Mode selected for the next AI operation. Historical artifact provenance is unchanged."
       : "Live AI selected for the next AI operation. Historical artifact provenance is unchanged.");
+  };
+
+  const requestConfirmation = (kind: Exclude<ConfirmationKind, null>) => {
+    setConfirmation(kind);
+  };
+
+  const cancelConfirmation = () => {
+    confirmationReturnKindRef.current = confirmation;
+    setConfirmation(null);
   };
 
   const submitReport = async (input: SubmitReportInput) => {
@@ -271,7 +292,7 @@ export function ControlRoom({
         title: "Bilingual communication draft prepared",
         detail: "The generated wording remains editable and requires explicit operator approval.",
         occurredAt: initialViewModel.eventClock,
-        evidenceIds: selectedProposal?.sourceReportIds ?? initialViewModel.proposal.sourceReportIds,
+        evidenceIds: presentTimelineEvidence(draft.sourceReportIds),
       });
       setAnnouncement("Bilingual communication draft is ready for operator review.");
     } catch (error) {
@@ -290,7 +311,7 @@ export function ControlRoom({
     try {
     if (confirmation === "correlation") {
       if (!selectedProposal || !selectedReport) throw new Error("Select a prepared correlation proposal before approving it.");
-      await actions?.onDecideCorrelation?.(selectedProposal.id, "approve", "Evidence is consistent across verified operational sources.");
+      const correlationResult = await actions?.onDecideCorrelation?.(selectedProposal.id, "approve", "Evidence is consistent across verified operational sources.");
       setReports((current) =>
         current.map((report) =>
           report.id === selectedReport.id ? { ...report, state: "linked" } : report,
@@ -298,28 +319,30 @@ export function ControlRoom({
       );
       setSeverity(selectedProposal.policyFloor);
       appendTimeline({
-        id: `event-correlation-${Date.now()}`,
+        id: correlationResult?.timelineEventIds[0] ?? `event-correlation-${Date.now()}`,
+        sourceEventIds: correlationResult?.timelineEventIds,
         actorType: "operator",
         actorLabel: "Operator approved",
         title: `${selectedReport.shortId} linked; policy floor applied`,
         detail: `${selectedReport.shortId} was linked through operator approval. The deterministic policy floor remains visible and enforceable.`,
         occurredAt: initialViewModel.eventClock,
-        evidenceIds: ["R-108", "R-107", "R-106"],
+        evidenceIds: presentTimelineEvidence(correlationResult?.evidenceIds ?? selectedProposal.sourceReportIds),
       });
       setApprovalStage("response");
       setAnnouncement("Correlation approved. Policy floor raised the incident to critical.");
     }
 
     if (confirmation === "response") {
-      await actions?.onApproveResponse?.(initialViewModel.selectedIncident.id);
+      const responseResult = await actions?.onApproveResponse?.(initialViewModel.selectedIncident.id);
       appendTimeline({
-        id: `event-response-${Date.now()}`,
+        id: responseResult?.timelineEventIds[0] ?? `event-response-${Date.now()}`,
+        sourceEventIds: responseResult?.timelineEventIds,
         actorType: "operator",
         actorLabel: "Operator approved",
         title: "Gate relief playbook and response teams approved",
         detail: "Crowd Control Unit 2 and Accessibility Response were assigned using approved playbook CROWD_GATE_RELIEF_V3.",
         occurredAt: initialViewModel.eventClock,
-        evidenceIds: ["R-108", "R-107", "R-106"],
+        evidenceIds: presentTimelineEvidence(responseResult?.evidenceIds ?? selectedProposal?.sourceReportIds ?? initialViewModel.proposal.sourceReportIds),
       });
       setApprovalStage("communication");
       setAnnouncement("Response plan approved. Preparing a bilingual communication draft.");
@@ -328,30 +351,35 @@ export function ControlRoom({
 
     if (confirmation === "communication") {
       if (!communicationDraft) throw new Error("Generate a communication draft before approval.");
-      await actions?.onApproveCommunication?.(communicationDraft.id, draftEnglish, draftHindi);
+      const communicationResult = await actions?.onApproveCommunication?.(communicationDraft.id, draftEnglish, draftHindi);
       appendTimeline({
-        id: `event-communication-${Date.now()}`,
+        id: communicationResult?.timelineEventIds[0] ?? `event-communication-${Date.now()}`,
+        sourceEventIds: communicationResult?.timelineEventIds,
         actorType: "operator",
         actorLabel: "Operator approved",
         title: "Public communication approved",
         detail: "English and Hindi drafts approved for venue display and public address teams.",
         occurredAt: initialViewModel.eventClock,
-        evidenceIds: ["R-108", "R-107", "R-106"],
+        evidenceIds: presentTimelineEvidence(communicationResult?.evidenceIds ?? communicationDraft.sourceReportIds),
       });
       setApprovalStage("monitoring");
       setAnnouncement("Bilingual communication approved. Incident is now monitoring.");
     }
 
     if (confirmation === "resolve") {
-      await actions?.onResolveIncident?.(initialViewModel.selectedIncident.id, "Conditions are improving; continue monitoring before final closure.");
+      const resolutionResult = await actions?.onResolveIncident?.(initialViewModel.selectedIncident.id, "Conditions are improving; continue monitoring before final closure.");
+      if (!resolutionResult?.timelineEventIds[0] || resolutionResult.evidenceIds.length === 0) {
+        throw new Error("Resolution completed without a traceable server evidence response.");
+      }
       appendTimeline({
-        id: `event-resolution-${Date.now()}`,
+        id: resolutionResult.timelineEventIds[0],
+        sourceEventIds: resolutionResult.timelineEventIds,
         actorType: "operator",
         actorLabel: "Operator approved",
         title: "Incident resolved with verified fixture evidence",
         detail: "A new verified improvement report was created, linked, and retained before operator-confirmed resolution.",
         occurredAt: initialViewModel.eventClock,
-        evidenceIds: ["R-108"],
+        evidenceIds: presentTimelineEvidence(resolutionResult.evidenceIds),
       });
       setIncidentStatus("resolved");
       setApprovalStage("resolved");
@@ -464,8 +492,8 @@ export function ControlRoom({
             draftHindi={draftHindi}
             draftLoading={draftLoading}
             draftError={draftError}
-            onRequestConfirmation={setConfirmation}
-            onCancelConfirmation={() => setConfirmation(null)}
+            onRequestConfirmation={requestConfirmation}
+            onCancelConfirmation={cancelConfirmation}
             onConfirm={confirmOperatorAction}
             onReject={() => void rejectSelectedProposal()}
             onRetryDraft={() => void loadCommunicationDraft()}
@@ -506,8 +534,8 @@ export function ControlRoom({
                 draftHindi={draftHindi}
                 draftLoading={draftLoading}
                 draftError={draftError}
-                onRequestConfirmation={setConfirmation}
-                onCancelConfirmation={() => setConfirmation(null)}
+                onRequestConfirmation={requestConfirmation}
+                onCancelConfirmation={cancelConfirmation}
                 onConfirm={confirmOperatorAction}
                 onReject={() => void rejectSelectedProposal()}
                 onRetryDraft={() => void loadCommunicationDraft()}
@@ -938,7 +966,7 @@ function DecisionInspector({
           {confirmation === "correlation" ? (
             <InlineConfirmation
               title={`Link ${selectedReport?.shortId ?? "report"} and apply policy floor?`}
-              detail="This preserves all three reports, appends the operator decision, and raises INC-014 from high to critical."
+              detail={`This preserves ${proposal.sourceReportIds.length} evidence ${proposal.sourceReportIds.length === 1 ? "report" : "reports"}, appends the operator decision, and applies the deterministic ${severityLabels[proposal.policyFloor].toLowerCase()} floor.`}
               confirmLabel="Approve correlation"
               onCancel={onCancelConfirmation}
               onConfirm={onConfirm}
@@ -947,7 +975,7 @@ function DecisionInspector({
           ) : (
             <div className="inspector-actions">
               <button className="button button--secondary" type="button" onClick={onReject} disabled={!ready || actionPending}>Reject</button>
-              <button className="button button--primary" type="button" onClick={() => onRequestConfirmation("correlation")} disabled={!ready || actionPending}>Review approval <ArrowRight size={15} aria-hidden="true" /></button>
+              <button className="button button--primary" type="button" data-confirmation-trigger="correlation" onClick={() => onRequestConfirmation("correlation")} disabled={!ready || actionPending}>Review approval <ArrowRight size={15} aria-hidden="true" /></button>
             </div>
           )}
             </>
@@ -1048,7 +1076,7 @@ function ResponseWorkflow({
           {confirmation === "response" ? (
             <InlineConfirmation title="Approve playbook and assign both teams?" detail="This appends playbook approval and team assignment as operator events. No dispatch is autonomous." confirmLabel="Approve response plan" onCancel={onCancelConfirmation} onConfirm={onConfirm} pending={actionPending} />
           ) : (
-            <div className="inspector-actions"><button className="button button--primary button--full" type="button" onClick={() => onRequestConfirmation("response")} disabled={!ready || actionPending}>Review response plan <ArrowRight size={15} aria-hidden="true" /></button></div>
+            <div className="inspector-actions"><button className="button button--primary button--full" type="button" data-confirmation-trigger="response" onClick={() => onRequestConfirmation("response")} disabled={!ready || actionPending}>Review response plan <ArrowRight size={15} aria-hidden="true" /></button></div>
           )}
         </>
       )}
@@ -1075,7 +1103,7 @@ function ResponseWorkflow({
           {communicationDraft && confirmation === "communication" ? (
             <InlineConfirmation title="Approve both public messages?" detail="Current English and Hindi text will be retained as the operator-approved version for venue display and public address." confirmLabel="Approve communication" onCancel={onCancelConfirmation} onConfirm={onConfirm} pending={actionPending} />
           ) : communicationDraft ? (
-            <div className="inspector-actions"><button className="button button--primary button--full" type="button" onClick={() => onRequestConfirmation("communication")} disabled={!ready || actionPending}>Review communication <ArrowRight size={15} aria-hidden="true" /></button></div>
+            <div className="inspector-actions"><button className="button button--primary button--full" type="button" data-confirmation-trigger="communication" onClick={() => onRequestConfirmation("communication")} disabled={!ready || actionPending}>Review communication <ArrowRight size={15} aria-hidden="true" /></button></div>
           ) : !draftLoading && !draftError ? (
             <div className="inspector-actions"><button className="button button--secondary button--full" type="button" onClick={onRetryDraft} disabled={!ready}>Generate communication draft</button></div>
           ) : null}
@@ -1095,7 +1123,7 @@ function ResponseWorkflow({
           {confirmation === "resolve" ? (
             <InlineConfirmation title="Create verified fixture evidence and resolve?" detail="The demo will create a new verified improvement report, link it through a correlation decision, then resolve. Critical history remains immutable." confirmLabel="Create fixture evidence & resolve" onCancel={onCancelConfirmation} onConfirm={onConfirm} pending={actionPending} />
           ) : (
-            <div className="inspector-actions"><button className="button button--secondary" type="button" disabled>Resolve incident</button><button className="button button--primary" type="button" onClick={() => onRequestConfirmation("resolve")} disabled={!ready || actionPending}>Run verified improvement scenario</button></div>
+            <div className="inspector-actions"><button className="button button--secondary" type="button" disabled>Resolve incident</button><button className="button button--primary" type="button" data-confirmation-trigger="resolve" onClick={() => onRequestConfirmation("resolve")} disabled={!ready || actionPending}>Run verified improvement scenario</button></div>
           )}
         </>
       )}
@@ -1118,12 +1146,19 @@ function InlineConfirmation({ title, detail, confirmLabel, onCancel, onConfirm, 
   onConfirm: () => void;
   pending?: boolean;
 }) {
+  const titleId = useId();
+  const confirmationRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    confirmationRef.current?.focus();
+  }, []);
+
   return (
-    <section className="inline-confirmation" aria-labelledby="confirmation-title">
+    <section ref={confirmationRef} className="inline-confirmation" role="region" tabIndex={-1} aria-labelledby={titleId}>
       <div className="inline-confirmation__icon" aria-hidden="true"><UserRoundCheck size={18} /></div>
       <div>
         <span>Human confirmation</span>
-        <h3 id="confirmation-title">{title}</h3>
+        <h3 id={titleId}>{title}</h3>
         <p>{detail}</p>
       </div>
       <div className="inline-confirmation__actions">

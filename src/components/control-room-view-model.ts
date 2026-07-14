@@ -48,6 +48,7 @@ export interface ZoneViewModel {
 
 export interface TimelineEventViewModel {
   id: string;
+  sourceEventIds?: string[];
   actorType: ActorType;
   actorLabel: string;
   title: string;
@@ -145,7 +146,13 @@ export interface CommunicationDraftViewModel {
   id: string;
   english: string;
   hindi: string;
+  sourceReportIds: string[];
   provenance: ModeProvenance & { operationId?: string };
+}
+
+export interface ControlRoomMutationResult {
+  timelineEventIds: string[];
+  evidenceIds: string[];
 }
 
 export interface ControlRoomActions {
@@ -155,11 +162,11 @@ export interface ControlRoomActions {
     proposalId: string,
     decision: "approve" | "reject",
     rationale: string,
-  ) => Promise<void> | void;
-  onApproveResponse?: (incidentId: string) => Promise<void> | void;
+  ) => Promise<ControlRoomMutationResult | void> | ControlRoomMutationResult | void;
+  onApproveResponse?: (incidentId: string) => Promise<ControlRoomMutationResult | void> | ControlRoomMutationResult | void;
   onDraftCommunication?: (incidentId: string) => Promise<CommunicationDraftViewModel>;
-  onApproveCommunication?: (draftId: string, english: string, hindi: string) => Promise<void> | void;
-  onResolveIncident?: (incidentId: string, rationale: string) => Promise<void> | void;
+  onApproveCommunication?: (draftId: string, english: string, hindi: string) => Promise<ControlRoomMutationResult | void> | ControlRoomMutationResult | void;
+  onResolveIncident?: (incidentId: string, rationale: string) => Promise<ControlRoomMutationResult> | ControlRoomMutationResult;
 }
 
 export const controlRoomFixture: ControlRoomViewModel = {

@@ -25,6 +25,8 @@ This log records material decisions, implementation tasks, verification, and cor
 
 | Submission console triage | Root + independent technical and dual-agent Impeccable reviews | Replaced the stale port-3000 process with the verified production build, proved a clean browser console/network surface, and fixed the remaining resolved-map contradiction by deriving the SVG description/obstruction from current state. | Production HTTP 200; browser 0 errors/0 warnings/0 failed requests; server stderr empty; build PASS; Playwright 7/7 plus targeted resolution regression PASS; detector `[]`; critique 28/40. |
 
+| Post-submission hardening | Root orchestrator + UI, domain/API, and fixtures/test audits | Fixed malformed-correlation fallback before persistence, duplicate-report severity inflation, negated improvement detection, server-backed UI evidence IDs, confirmation focus return, and Playwright localhost readiness; added CI and a production PostCSS advisory override without expanding demo scope. | Typecheck/lint/build PASS; Vitest 68 passed/4 TODO; Playwright 7/7; production dependency audit 0; rebuilt demo HTTP 200. |
+
 ## Logging rule
 
 Add one concise row after each material track completes. Record surprising failures and corrections; do not claim a model or tool performed work it did not perform.
