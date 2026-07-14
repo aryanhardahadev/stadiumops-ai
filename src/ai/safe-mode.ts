@@ -18,6 +18,18 @@ function includesAny(text: string, terms: string[]) {
   return terms.some((term) => text.includes(term));
 }
 
+function hasNonNegatedImprovement(text: string) {
+  const normalizedContractions = text.replace(
+    /\b(?:isn['’]?t|aren['’]?t|wasn['’]?t|weren['’]?t|hasn['’]?t|haven['’]?t|hadn['’]?t|doesn['’]?t|don['’]?t|didn['’]?t|can['’]?t|cannot)\b/gu,
+    "not",
+  );
+  const withoutNegatedImprovement = normalizedContractions.replace(
+    /\b(?:not|never|no longer)\s+(?:(?:yet|currently|fully|actually|really)\s+)*(?:at all\s+)?(?:improving|clearing|moving normally|under control)\b/gu,
+    "",
+  );
+  return includesAny(withoutNegatedImprovement, ["improving", "clearing", "moving normally", "under control"]);
+}
+
 function extractSignals(text: string): SignalCode[] {
   const signals = new Set<SignalCode>();
   if (includesAny(text, ["crowd", "bheed", "packed", "congested"])) signals.add("crowding");
@@ -32,7 +44,7 @@ function extractSignals(text: string): SignalCode[] {
   if (includesAny(text, ["spill", "broken", "hazard", "blocked stairs"])) signals.add("facility_hazard");
   if (includesAny(text, ["ticket scanner", "scanner screen", "screen is blank", "equipment outage", "equipment failure", "equipment offline", "not working"])) signals.add("facility_hazard");
   if (includesAny(text, ["missing", "lost child", "separated from"])) signals.add("person_reported_missing");
-  if (includesAny(text, ["improving", "clearing", "moving normally", "under control"])) signals.add("conditions_improving");
+  if (hasNonNegatedImprovement(text)) signals.add("conditions_improving");
   return [...signals];
 }
 

@@ -115,7 +115,7 @@ export const normalizedIntakeSchema = normalizedIntakeCoreSchema.extend({
 export const correlationDecisionSchema = z.enum(["create", "link", "needs_review"]);
 export const proposalStatusSchema = z.enum(["pending", "approved", "rejected", "superseded"]);
 
-export const correlationOutputSchema = z.object({
+const correlationOutputObjectSchema = z.object({
   decision: correlationDecisionSchema,
   candidateIncidentId: idSchema.nullable(),
   confidence: confidenceSchema,
@@ -124,7 +124,21 @@ export const correlationOutputSchema = z.object({
   proposedSeverity: severitySchema,
 });
 
-export const correlationProposalSchema = correlationOutputSchema
+function validateCorrelationTarget(
+  value: { decision: z.infer<typeof correlationDecisionSchema>; candidateIncidentId: string | null },
+  context: z.RefinementCtx,
+) {
+  if (value.decision === "link" && !value.candidateIncidentId) {
+    context.addIssue({ code: "custom", path: ["candidateIncidentId"], message: "A link proposal requires an incident" });
+  }
+  if (value.decision !== "link" && value.candidateIncidentId) {
+    context.addIssue({ code: "custom", path: ["candidateIncidentId"], message: "Only link proposals select an incident" });
+  }
+}
+
+export const correlationOutputSchema = correlationOutputObjectSchema.superRefine(validateCorrelationTarget);
+
+export const correlationProposalSchema = correlationOutputObjectSchema
   .extend({
     id: idSchema,
     reportId: idSchema,
@@ -135,14 +149,7 @@ export const correlationProposalSchema = correlationOutputSchema
     mode: modeMetadataSchema,
     createdAt: isoDateTimeSchema,
   })
-  .superRefine((value, context) => {
-    if (value.decision === "link" && !value.candidateIncidentId) {
-      context.addIssue({ code: "custom", message: "A link proposal requires an incident" });
-    }
-    if (value.decision !== "link" && value.candidateIncidentId) {
-      context.addIssue({ code: "custom", message: "Only link proposals select an incident" });
-    }
-  });
+  .superRefine(validateCorrelationTarget);
 
 export const decideCorrelationInputSchema = z.object({
   idempotencyKey: idSchema,

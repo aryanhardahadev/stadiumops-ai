@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import type { StadiumIntelligence } from "@/ai/intelligence";
+import { FallbackIntelligence } from "@/ai/fallback-intelligence";
+import type { RawIntelligenceAdapter, StadiumIntelligence } from "@/ai/intelligence";
+import type { CandidateIncident } from "@/domain/candidate-prefilter";
 import type {
   BootstrapSnapshot,
+  CorrelationOutput,
   CreateReportInput,
   Incident,
   Matchday,
@@ -82,6 +85,119 @@ describe("create-report evidence and failure idempotency", () => {
       report: { id: reports[0]?.id },
     });
     expect(intelligence.normalize).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves one report and falls back when Live returns link without an incident", async () => {
+    const reports: Report[] = [];
+    const receipts = new Map<string, CommandReceipt>();
+    const candidate: CandidateIncident = {
+      id: randomUUID(),
+      matchdayId: matchday.id,
+      title: "Gate B approach congestion",
+      category: "crowd",
+      zoneId: randomUUID(),
+      severity: "medium",
+      policySeverityFloor: "low",
+      status: "active",
+      linkedReportIds: [randomUUID()],
+      activePlaybookId: null,
+      assignedTeamIds: [],
+      latestSummary: "Gate B movement is slow.",
+      requiresHumanConfirmation: true,
+      version: 1,
+      openedAt: "2026-07-14T17:40:00+05:30",
+      updatedAt: "2026-07-14T17:42:00+05:30",
+      resolvedAt: null,
+      prefilterScore: 0.88,
+      prefilterFactors: ["same_category", "time_proximity"],
+      recurrenceCandidate: false,
+    };
+    const normalized = {
+      category: "crowd" as const,
+      zoneId: null,
+      language: "en" as const,
+      summary: "Gate B movement is slowing.",
+      signals: ["slow_movement" as const],
+      statedUrgency: "urgent" as const,
+      normalizationConfidence: 0.9,
+      safetyFlags: ["high_risk_category" as const],
+    };
+    const safe: RawIntelligenceAdapter = {
+      kind: "safe",
+      normalize: vi.fn(async () => normalized),
+      correlate: vi.fn(async (incomingReport): Promise<CorrelationOutput> => ({
+        decision: "link",
+        candidateIncidentId: candidate.id,
+        confidence: 0.88,
+        matchedFactors: [{
+          code: "same_category",
+          label: "Compatible crowd evidence",
+          reportIds: [incomingReport.id, candidate.linkedReportIds[0]!],
+        }],
+        contradictions: [],
+        proposedSeverity: "medium",
+      })),
+      draftCommunication: vi.fn(),
+    };
+    const live: RawIntelligenceAdapter = {
+      ...safe,
+      kind: "live",
+      model: "test-live-model",
+      correlate: vi.fn(async (): Promise<CorrelationOutput> => ({
+        decision: "link",
+        candidateIncidentId: null,
+        confidence: 0.88,
+        matchedFactors: [],
+        contradictions: [],
+        proposedSeverity: "medium",
+      })),
+    };
+    const repository: Partial<StadiumOpsRepository> = {
+      transaction: async (work) => work(repository as StadiumOpsRepository),
+      getCommandReceipt: async (key) => receipts.get(key) ?? null,
+      saveCommandReceipt: async (receipt) => {
+        receipts.set(receipt.idempotencyKey, receipt);
+      },
+      getMatchday: async (id) => (id === matchday.id ? matchday : null),
+      findPossibleDuplicateReports: async () => [],
+      insertReport: async (report) => {
+        reports.push(report);
+      },
+      insertAiOperation: async () => undefined,
+      insertNormalizedIntake: async () => undefined,
+      findCorrelationCandidates: async () => [candidate],
+      insertCorrelationProposal: async () => undefined,
+    };
+    const service = new StadiumOpsService(
+      repository as StadiumOpsRepository,
+      new FallbackIntelligence(safe, live),
+    );
+    const input: CreateReportInput = {
+      idempotencyKey: randomUUID(),
+      matchdayId: matchday.id,
+      sourceType: "security",
+      verificationState: "verified",
+      message: "Gate B movement is slowing.",
+      requestedMode: "live",
+    };
+
+    const first = await service.createReport(input);
+    const replay = await service.createReport(input);
+
+    expect(reports).toHaveLength(1);
+    expect(replay).toEqual(first);
+    expect(first.correlationProposal).toMatchObject({
+      decision: "link",
+      candidateIncidentId: candidate.id,
+      mode: {
+        requestedMode: "live",
+        executedMode: "safe",
+        fallbackReason: "invalid_output",
+        schemaValid: true,
+      },
+    });
+    expect(live.correlate).toHaveBeenCalledOnce();
+    expect(safe.correlate).toHaveBeenCalledOnce();
   });
 });
 

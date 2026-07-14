@@ -21,6 +21,15 @@ interface PreparedDemo {
   mode: ModeProvenance;
 }
 
+const preparedEvidenceLabels = ["R-106", "R-107", "R-108"] as const;
+
+function presentEvidenceIds(ids: string[], context: PreparedDemo) {
+  return Array.from(new Set(ids.map((id) => {
+    const preparedIndex = context.evidenceReportIds.indexOf(id);
+    return preparedIndex >= 0 ? preparedEvidenceLabels[preparedIndex] ?? id : id;
+  })));
+}
+
 async function apiJson<T>(path: string, body: unknown): Promise<T> {
   const response = await fetch(path, {
     method: "POST",
@@ -85,7 +94,10 @@ export function ControlRoomClient() {
     async onDecideCorrelation(proposalId, decision, rationale) {
       const context = ensurePrepared();
       const actualProposalId = proposalId === "proposal-security-03" ? context.proposalId : proposalId;
-      const result = await apiJson<{ affectedIncident: { version: number } | null }>(
+      const result = await apiJson<{
+        affectedIncident: { version: number; linkedReportIds: string[] } | null;
+        timelineEvents: Array<{ id: string }>;
+      }>(
         `/api/correlation-proposals/${actualProposalId}/decision`,
         {
           idempotencyKey: crypto.randomUUID(),
@@ -95,10 +107,17 @@ export function ControlRoomClient() {
         },
       );
       if (result.affectedIncident) incidentVersion.current = result.affectedIncident.version;
+      return {
+        timelineEventIds: result.timelineEvents.map(({ id }) => id),
+        evidenceIds: presentEvidenceIds(result.affectedIncident?.linkedReportIds ?? [], context),
+      };
     },
     async onApproveResponse() {
       const context = ensurePrepared();
-      const result = await apiJson<{ incident: { version: number } }>(`/api/incidents/${context.incident.id}/actions/approve`, {
+      const result = await apiJson<{
+        incident: { version: number; linkedReportIds: string[] };
+        timelineEvents: Array<{ id: string }>;
+      }>(`/api/incidents/${context.incident.id}/actions/approve`, {
         idempotencyKey: crypto.randomUUID(),
         operatorId: "demo-operator",
         expectedIncidentVersion: incidentVersion.current,
@@ -107,11 +126,15 @@ export function ControlRoomClient() {
         operatorRationale: "Apply the approved Gate B relief playbook with accessibility protection.",
       });
       incidentVersion.current = result.incident.version;
+      return {
+        timelineEventIds: result.timelineEvents.map(({ id }) => id),
+        evidenceIds: presentEvidenceIds(result.incident.linkedReportIds, context),
+      };
     },
     async onDraftCommunication(): Promise<CommunicationDraftViewModel> {
       const context = ensurePrepared();
       const drafted = await apiJson<{
-        draft: { id: string; english: string; hindi: string; mode: ModeProvenance };
+        draft: { id: string; english: string; hindi: string; sourceReportIds: string[]; mode: ModeProvenance };
       }>(`/api/incidents/${context.incident.id}/communications/draft`, {
         idempotencyKey: crypto.randomUUID(),
         requestedMode: mode,
@@ -120,12 +143,16 @@ export function ControlRoomClient() {
         id: drafted.draft.id,
         english: drafted.draft.english,
         hindi: drafted.draft.hindi,
+        sourceReportIds: presentEvidenceIds(drafted.draft.sourceReportIds, context),
         provenance: drafted.draft.mode,
       };
     },
     async onApproveCommunication(draftId, english, hindi) {
-      ensurePrepared();
-      await apiJson(`/api/communication-drafts/${draftId}/decision`, {
+      const context = ensurePrepared();
+      const result = await apiJson<{
+        draft: { sourceReportIds: string[] };
+        timelineEvent: { id: string };
+      }>(`/api/communication-drafts/${draftId}/decision`, {
         idempotencyKey: crypto.randomUUID(),
         operatorId: "demo-operator",
         decision: "approve",
@@ -133,6 +160,10 @@ export function ControlRoomClient() {
         editedEnglish: english,
         editedHindi: hindi,
       });
+      return {
+        timelineEventIds: [result.timelineEvent.id],
+        evidenceIds: presentEvidenceIds(result.draft.sourceReportIds, context),
+      };
     },
     async onResolveIncident(_incidentId, rationale) {
       const context = ensurePrepared();
@@ -158,13 +189,19 @@ export function ControlRoomClient() {
         },
       );
       if (linked.affectedIncident) incidentVersion.current = linked.affectedIncident.version;
-      await apiJson(`/api/incidents/${context.incident.id}/resolve`, {
+      const resolved = await apiJson<{
+        timelineEvent: { id: string; payload: { supportingReportIds: string[] } };
+      }>(`/api/incidents/${context.incident.id}/resolve`, {
         idempotencyKey: crypto.randomUUID(),
         operatorId: "demo-operator",
         expectedIncidentVersion: incidentVersion.current,
         rationale,
         supportingReportIds: [improvement.report.id],
       });
+      return {
+        timelineEventIds: [resolved.timelineEvent.id],
+        evidenceIds: presentEvidenceIds(resolved.timelineEvent.payload.supportingReportIds, context),
+      };
     },
   };
 

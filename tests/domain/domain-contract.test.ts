@@ -77,6 +77,21 @@ describe("deterministic safety policy", () => {
     expect(computeSafetyFloor(evidence(0, 1, 2))).toBe("critical");
   });
 
+  it("does not count duplicate evidence as independent critical corroboration", () => {
+    const duplicateReport = reportSchema.parse({
+      ...reports[2],
+      id: fixtureUuid("3010"),
+      duplicateOfReportId: reports[2]?.id,
+    });
+
+    expect(
+      computeSafetyFloor([
+        ...evidence(0, 1),
+        { report: duplicateReport, intake: intakes[2] as NormalizedIntake },
+      ]),
+    ).toBe("high");
+  });
+
   it("sets a critical floor when a person is reported collapsed", () => {
     const collapsed = normalizedIntakeSchema.parse({
       ...intakes[0],

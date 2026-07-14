@@ -11,7 +11,10 @@ export function maxSeverity(...values: Severity[]): Severity {
 export function computeSafetyFloor(
   evidence: Array<{ report: Report; intake: NormalizedIntake }>,
 ): Severity {
-  const allSignals = new Set<SignalCode>(evidence.flatMap(({ intake }) => intake.signals));
+  // Duplicate submissions remain immutable evidence, but they are not an
+  // independent observation and must not corroborate or escalate themselves.
+  const independentEvidence = evidence.filter(({ report }) => !report.duplicateOfReportId);
+  const allSignals = new Set<SignalCode>(independentEvidence.flatMap(({ intake }) => intake.signals));
   let floor: Severity = "low";
 
   if (allSignals.has("pushing")) floor = maxSeverity(floor, "high");
@@ -20,7 +23,7 @@ export function computeSafetyFloor(
   }
   if (allSignals.has("person_collapsed")) floor = "critical";
 
-  const corroboratingReports = evidence.filter(({ intake }) =>
+  const corroboratingReports = independentEvidence.filter(({ intake }) =>
     intake.signals.some((signal) => signal === "pushing" || signal === "accessibility_route_blocked"),
   );
   const hasVerifiedOperationalSource = corroboratingReports.some(
@@ -30,7 +33,7 @@ export function computeSafetyFloor(
     allSignals.has("pushing") &&
     allSignals.has("accessibility_route_blocked") &&
     allSignals.has("rising_operational_stress") &&
-    evidence.length >= 3 &&
+    independentEvidence.length >= 3 &&
     hasVerifiedOperationalSource
   ) {
     floor = "critical";
